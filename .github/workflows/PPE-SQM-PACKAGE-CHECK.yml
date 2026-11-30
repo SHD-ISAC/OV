@@ -1,0 +1,91 @@
+name: Check PPE SQM package (isolated)
+on:
+  push:
+    branches: ['test/owrt-ppe-sqm-package']
+    paths: ['.github/workflows/PPE-SQM-PACKAGE-CHECK.yml']
+
+# Public pinned sources only; this job neither builds nor publishes firmware.
+permissions: {}
+jobs:
+  stage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      FEED: '77cf89e82ced9b215cc02f64fd471f5278b7d031'
+      BUILDER: '13a10078015b08007850a394543dbe7151e94c18'
+      COMBINED: '87d74a881c96cdcb57c8a976f487cc98f4a2ac6f'
+      HW_PR: 'ad4a2416ead00b55cedb3fcff92269f915a8b36a'
+      CAKE_PR: '26cf3ee624d3e537bd8101a2492fa8819eda2c66'
+    steps:
+      - name: Stage the stock, builder, and candidate OpenWrt packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          cd "$work"
+          git init -q source
+          git -C source fetch -q --no-tags --depth=1 https://github.com/JuliusBairaktaris/sqm-scripts.git \
+            "$FEED" "$BUILDER" "$COMBINED" "$HW_PR" "$CAKE_PR"
+
+          unpack() {
+            mkdir "$1"
+            git -C source archive "$2" | tar -x -C "$1"
+          }
+          stage() {
+            local name=$1
+            make -s -C "$name" PLATFORM=openwrt DESTDIR="$work/root-$name" install
+            echo "$name SQM profiles:"
+            (cd "root-$name/usr/lib/sqm" && printf '  %s\n' *.qos)
+          }
+          unpack feed "$FEED"
+          unpack builder "$BUILDER"
+          unpack candidate "$COMBINED"
+          stage feed
+          stage builder
+          for f in hw_ppe.qos ppe_cake.qos; do test ! -e "root-feed/usr/lib/sqm/$f"; done
+          test -s root-builder/usr/lib/sqm/hw_ppe.qos
+          test ! -e root-builder/usr/lib/sqm/ppe_cake.qos
+
+          # The combined ref already carries the reviewed hw_ppe pair. Replace only
+          # the CAKE profile and its help with the pinned PPP control/IFB cleanup fix.
+          for suffix in '' .help; do
+            git -C source show "$HW_PR:src/hw_ppe.qos$suffix" | cmp - "candidate/src/hw_ppe.qos$suffix"
+            git -C source show "$CAKE_PR:src/ppe_cake.qos$suffix" > "candidate/src/ppe_cake.qos$suffix"
+          done
+          stage candidate
+          lib="$work/root-candidate/usr/lib/sqm"
+          for entry in hw_ppe ppe_cake; do
+            case "$entry" in hw_ppe) ref=$HW_PR ;; ppe_cake) ref=$CAKE_PR ;; esac
+            for suffix in '' .help; do
+              git -C source show "$ref:src/$entry.qos$suffix" | cmp - "$lib/$entry.qos$suffix"
+            done
+            dash -n "$lib/$entry.qos"
+          done
+          for f in start-sqm stop-sqm run.sh; do test -x "$lib/$f"; done
+          test -s "$lib/functions.sh" && test -s "$lib/defaults.sh"
+          grep -Eq "^[[:space:]]*option enabled '0'[[:space:]]*$" root-candidate/etc/config/sqm
+
+          # Exercise the installed script with a recording tc. No network interfaces,
+          # kernel settings, firewall, or privileged commands are involved.
+          SQM_LIB_DIR="$lib" SQM_STATE_DIR="$work" IFACE=wan dash <<'TEST'
+          . "$SQM_LIB_DIR/functions.sh"
+          . "$SQM_LIB_DIR/ppe_cake.qos"
+          set -eu
+          UL=wan; shaper_names; test "$UL_NAME" != "$DL_NAME"
+          UL=pppoe-wan; shaper_names; test "$UL_NAME" != "$DL_NAME"
+          record_tc() { echo "$*"; }
+          TC=record_tc
+          ppp_control_pass wan > "$SQM_STATE_DIR/filters"
+          test "$(grep -c 'ingress protocol all prio 5 u32 .* action pass$' "$SQM_STATE_DIR/filters")" -eq 4
+          for offset in 6 10; do
+            grep -Fq "0x8000 0x8000 at $offset action pass" "$SQM_STATE_DIR/filters"
+          done
+          for offset in -2 2; do
+            grep -Fq "0x8863 0xffff at $offset action pass" "$SQM_STATE_DIR/filters"
+          done
+          TC=false
+          if ppp_control_pass wan; then exit 1; fi
+          TEST
+          echo 'Package contents, factory disabled default, DHCP/PPPoE shaper names and PPP control rule generation passed.'
