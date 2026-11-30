@@ -40,7 +40,7 @@ https://drive.wrt.moe/uboot/mediatek
 
 # 固件简要说明
 
-固件每天早上5点自动编译。
+本分支仅供改装 AP8220 1G NAND 手动构建旧源码 `main` 的回退固件。在 [QCA-ALL](https://github.com/SHD-ISAC/OV/actions/workflows/QCA-ALL.yml) 点击 **Run workflow**，分支选择 `1`。日常 `owrt` 固件由 OV 默认分支的 [QCA-OWRT](https://github.com/SHD-ISAC/OV/actions/workflows/QCA-OWRT.yml) 编译。
 
 固件信息里的时间为编译开始的时间，方便核对上游源码提交时间。
 
