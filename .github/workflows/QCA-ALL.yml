@@ -6,12 +6,7 @@ name: QCA-ALL
 
 #CI计划
 on:
-  #自动编译：当Auto-Clean运行完成后
-  workflow_run:
-    workflows: ["Auto-Clean"]
-    types:
-      - completed
-  #手动编译
+  #旧源码 main 只用于手动回退；日编由 QCA-OWRT 负责。
   workflow_dispatch:
     inputs:
       PACKAGE:

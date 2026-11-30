@@ -131,6 +131,11 @@ jobs:
           esac
           WRT_TARGET=$(grep -m 1 -oP '^CONFIG_TARGET_\K[^=_]+(?=\=y)' "./Config/$WRT_CONFIG.txt")
           WRT_SUBTARGET=$(grep -m 1 -oP "^CONFIG_TARGET_${WRT_TARGET}_\K[^=_]+(?=\=y)" "./Config/$WRT_CONFIG.txt")
+          WRT_PPE_QOS_ONLY=false
+          if [[ "$WRT_SOURCE" == VIKINGYFY/immortalwrt && "$WRT_BRANCH" == owrt &&
+                "$WRT_TARGET" == qualcommax && "$WRT_SUBTARGET" =~ ^(ipq60xx|ipq807x)$ ]]; then
+            WRT_PPE_QOS_ONLY=true
+          fi
           WRT_CACHE_SOURCE=${WRT_SOURCE//\//-}
           WRT_CACHE_BRANCH=${WRT_BRANCH//\//-}
           WRT_CACHE_TARGET="$WRT_TARGET-$WRT_SUBTARGET"
@@ -146,6 +151,7 @@ jobs:
             echo "WRT_CACHE_PREFIX=$WRT_CACHE_PREFIX"
             echo "WRT_CACHE_TARGET=$WRT_CACHE_TARGET"
             echo "WRT_SUBTARGET=$WRT_SUBTARGET"
+            echo "WRT_PPE_QOS_ONLY=$WRT_PPE_QOS_ONLY"
             echo "WRT_TARGET=$WRT_TARGET"
             echo "WRT_WIFI=$WRT_WIFI"
             echo "WRT_KVER=none"
@@ -365,8 +371,16 @@ jobs:
 
             mapfile -d '' MANIFESTS < <(find ./bin/targets/ -type f -name '*.manifest' -print0)
             [ "${#MANIFESTS[@]}" -gt 0 ] || { echo "ERROR: no firmware manifest produced"; exit 1; }
+            REQUIRED_PACKAGES=(luci-app-passwall2 xray-core v2ray-geoip v2ray-geosite)
+            if [[ "$WRT_PPE_QOS_ONLY" == true ]]; then
+              REQUIRED_PACKAGES+=(qca-ppe-qos luci-app-qca-ppe-qos)
+            fi
             for MANIFEST in "${MANIFESTS[@]}"; do
-              for PACKAGE in luci-app-passwall2 xray-core v2ray-geoip v2ray-geosite; do
+              if [[ "$WRT_PPE_QOS_ONLY" == true ]] && grep -E '^(luci-app-sqm|luci-i18n-sqm-[^ ]+|sqm-scripts(-[^ ]+)?) - ' "$MANIFEST"; then
+                echo "ERROR: unexpected SQM package in $MANIFEST"
+                exit 1
+              fi
+              for PACKAGE in "${REQUIRED_PACKAGES[@]}"; do
                 grep -q "^$PACKAGE - " "$MANIFEST" || { echo "ERROR: $PACKAGE missing from $MANIFEST"; exit 1; }
               done
             done

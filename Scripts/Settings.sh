@@ -37,6 +37,14 @@ echo "CONFIG_PACKAGE_luci-theme-$WRT_THEME=y" >> ./.config
 echo "CONFIG_PACKAGE_luci-app-$WRT_THEME=y" >> ./.config
 echo "CONFIG_PACKAGE_luci-app-$WRT_THEME-config=y" >> ./.config
 
+# 旧固件保留原来的 SQM 选包。非高通的普通配置在手动覆写前应用默认值。
+enable_legacy_sqm() {
+	printf '%s\n' 'CONFIG_PACKAGE_luci-app-sqm=y' 'CONFIG_PACKAGE_sqm-scripts-nss=y' >> .config
+}
+if [[ "${WRT_TARGET,,}" != qualcommax && "${WRT_CONFIG,,}" != *test* ]]; then
+	enable_legacy_sqm
+fi
+
 #引入私有扩展配置
 if [ -f "$GITHUB_WORKSPACE/Config/PRIVATE.txt" ]; then
 	echo "Applying private configurations from PRIVATE.txt..."
@@ -51,9 +59,17 @@ fi
 #高通平台调整
 DTS_PATH="./target/linux/qualcommax/dts/"
 if [[ "${WRT_TARGET^^}" == *"QUALCOMMAX"* ]]; then
-	#开启sqm-nss插件
-	echo "CONFIG_PACKAGE_luci-app-sqm=y" >> ./.config
-	echo "CONFIG_PACKAGE_sqm-scripts-nss=y" >> ./.config
+	if [[ "${WRT_PPE_QOS_ONLY:-false}" == true ]]; then
+		cat >> .config <<'EOF'
+CONFIG_PACKAGE_qca-ppe-qos=y
+CONFIG_PACKAGE_luci-app-qca-ppe-qos=y
+# CONFIG_PACKAGE_luci-app-sqm is not set
+# CONFIG_PACKAGE_sqm-scripts is not set
+# CONFIG_PACKAGE_sqm-scripts-nss is not set
+EOF
+	else
+		enable_legacy_sqm
+	fi
 	#无WIFI配置调整Q6大小
 	if [[ "${WRT_WIFI,,}" == "wifi-no" ]]; then
 		find $DTS_PATH -type f ! -iname '*nowifi*' -exec sed -i 's/ipq\(6018\|8074\).dtsi/ipq\1-nowifi.dtsi/g' {} +

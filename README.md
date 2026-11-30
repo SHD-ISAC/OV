@@ -40,10 +40,10 @@ https://drive.wrt.moe/uboot/mediatek
 
 # 固件简要说明
 
-每天北京时间 05:21 计划运行 `Auto-Clean`，随后触发 `QCA-ALL` 和 `QCA-OWRT`。实际开始时间取决于 GitHub 的队列。
+OV 的默认分支是 `main`。每天北京时间 05:21 计划运行 `Auto-Clean`，随后由 `QCA-OWRT` 编译日常固件。实际开始时间取决于 GitHub 的队列。
 
-- `QCA-ALL` 继续编译源码 `main` 分支的 AP8220 标准版和 360 V6。
-- `QCA-OWRT` 编译源码 `owrt` 分支的 AP8220 标准版、360 V6 和 AP8220 1G NAND 版。
+- [QCA-OWRT](https://github.com/SHD-ISAC/OV/actions/workflows/QCA-OWRT.yml) 使用固件源码的 `owrt` 分支，日编 AP8220 标准版、360 V6 和改装 AP8220 1G NAND 专版。三款均保留 PPE Hardware QoS，不再内置 SQM。
+- [QCA-ALL](https://github.com/SHD-ISAC/OV/actions/workflows/QCA-ALL.yml) 仅供手动构建旧源码 `main` 的回退固件，保留原有 SQM 配置。在 **Run workflow** 选择 OV 的 `main` 分支可编译标准 AP8220 和 360 V6；改装 AP8220 选 OV 的 `1` 分支。生成固件时不要勾选「仅输出配置文件」。
 
 在 Releases 中按标签区分源码分支和 NAND 规格：原装 AP8220 选 `standard`，使用对应 1G NAND 改装方案的 AP8220 选 `ap8220-1g-nand`。两种镜像不可混刷。
 
