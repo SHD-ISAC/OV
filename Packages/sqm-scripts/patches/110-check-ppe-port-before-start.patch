@@ -1,0 +1,30 @@
+Subject: [PATCH] Skip PPE-only profiles on an incompatible interface
+
+Do not replace existing qdiscs or touch PPE settings on unsupported targets.
+Normal software and legacy NSS SQM profiles use the unchanged path.
+
+--- a/src/start-sqm
++++ b/src/start-sqm
+@@ -50,6 +50,22 @@
+     exit 1
+ fi
+ 
++# The two PPE profiles are shipped on every OV target. Check the actual
++# port before sourcing a profile that can replace its root qdisc.
++case "$SCRIPT" in
++    hw_ppe.qos|ppe_cake.qos)
++        case "$SCRIPT" in
++            hw_ppe.qos) param=cpu_port_rate ;;
++            ppe_cake.qos) param=uplink ;;
++        esac
++        ppe_dev=$(devlink port show "$IFACE" 2>/dev/null | sed -n '1s|/[0-9][0-9]*:.*||p')
++        if [ -z "$ppe_dev" ] || ! devlink dev param show "$ppe_dev" name "$param" >/dev/null 2>&1; then
++            sqm_error "$SCRIPT requires a physical qca_ppe port with devlink parameter $param; cannot use $IFACE"
++            exit 1
++        fi
++        ;;
++esac
++
+ . "${SQM_LIB_DIR}/$SCRIPT"
+ 
+ # Only scripts explicitly declaring SUPPORT_MQ=1 may use multiqueue mode.

@@ -1,0 +1,79 @@
+From: Julius Bairaktaris <julius@bairaktaris.de>
+Subject: [PATCH] ppe_cake: pass PPP control and clean up stale IFBs
+
+Source: https://github.com/JuliusBairaktaris/sqm-scripts/commit/26cf3ee624d3e537bd8101a2492fa8819eda2c66
+Diff of the CAKE profile against our pinned openwrt-build base.
+
+diff --git a/src/ppe_cake.qos b/src/ppe_cake.qos
+index ee8ff09..45f516a 100644
+--- a/src/ppe_cake.qos
++++ b/src/ppe_cake.qos
+@@ -94,6 +94,35 @@ clear_filters() {
+     done
+ }
+ 
++# PPPoE discovery (EtherType 0x8863) and the PPP control protocols of a
++# PPPoE session (0x8864) go past the download redirect, at preference 5:
++# pppd keeps the session only while its LCP echoes are answered, and the
++# shaper device is down or gone for as long as a restart takes. PPP
++# protocol numbers from 0x8000 up are control (RFC 1661: LCP, the
++# authentication protocols, the NCPs), a few small frames per second; the
++# network-layer protocols below it, IPv4 and IPv6 among them, are shaped.
++# At the port's ingress u32 counts from the network header, and the
++# EtherType after the outer VLAN tag, if there is one, sits just in front of
++# it: the tag has been taken out of the frame by then. A second tag stays in
++# the frame, with the EtherType it carries at 2.
++# The upload needs no such filter: pppd hands its control frames to the
++# PPPoE channel, which sends them on the device below the session, past the
++# uplink's egress redirect.
++ppp_control_pass() {
++    $TC filter add dev $1 ingress protocol all prio 5 u32 \
++        match u16 0x8863 0xffff at -2 action pass &&
++    $TC filter add dev $1 ingress protocol all prio 5 u32 \
++        match u16 0x8864 0xffff at -2 \
++        match u16 0x8000 0x8000 at 6 action pass &&
++    $TC filter add dev $1 ingress protocol all prio 5 u32 \
++        match u16 0x8100 0xffff at -2 \
++        match u16 0x8863 0xffff at 2 action pass &&
++    $TC filter add dev $1 ingress protocol all prio 5 u32 \
++        match u16 0x8100 0xffff at -2 \
++        match u16 0x8864 0xffff at 2 \
++        match u16 0x8000 0x8000 at 10 action pass
++}
++
+ # The device's ingress hook, a clsact or an ingress qdisc, whichever is there:
+ # qca-ppe-qos adds its switch classifiers to the same hook. Filters go on it
+ # as "ingress" (ffff:fff2), which addresses either kind; "parent ffff:" does
+@@ -155,9 +184,10 @@ ppe_param() {
+ # frame the switch built for one of its ports leaves it straight into the
+ # switch's DMA ring, with no other device or qdisc on the way, and the
+ # upload's PPPoE and VLAN headers are built by the switch. Fails when the
+-# driver has none; an IFB left under the name goes first.
++# driver has none; an IFB left under the name goes first. Plain ip: $IP
++# captures the output grep has to read.
+ ppe_shaper_dev() {
+-    [ -e /sys/class/net/$1 ] && $IP -d link show dev $1 | grep -q " ifb " &&
++    [ -e /sys/class/net/$1 ] && ip -d link show dev $1 | grep -q " ifb " &&
+         delete_ifb $1
+     [ -e /sys/class/net/$1 ] || ppe_param ${2}_shaper $1 2>/dev/null
+     [ -e /sys/class/net/$1 ] || return 1
+@@ -252,6 +282,7 @@ ingress() {
+     # own filters are replaced: preferences 4, 5 and 10.
+     clear_filters $IFACE
+     ingress_hook $IFACE || return 1
++    ppp_control_pass $IFACE || return 1
+     $TC filter add dev $IFACE ingress protocol all prio 10 matchall \
+         action mirred egress redirect dev $ifb || return 1
+ 
+@@ -330,9 +361,9 @@ sqm_stop() {
+     [ -n "$ul" ] && SILENT=1 $TC filter del dev $ul egress pref 10
+     clear_filters $IFACE
+     # IFBs only: the driver removed its own shaper devices when the
+-    # directions were cleared above.
++    # directions were cleared above. Plain ip, as in ppe_shaper_dev.
+     for ifb in $UL_NAME $DL_NAME; do
+-        [ -e /sys/class/net/$ifb ] && $IP -d link show dev $ifb | grep -q " ifb " &&
++        [ -e /sys/class/net/$ifb ] && ip -d link show dev $ifb | grep -q " ifb " &&
+             delete_ifb $ifb
+     done
+ 

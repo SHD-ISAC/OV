@@ -131,10 +131,10 @@ jobs:
           esac
           WRT_TARGET=$(grep -m 1 -oP '^CONFIG_TARGET_\K[^=_]+(?=\=y)' "./Config/$WRT_CONFIG.txt")
           WRT_SUBTARGET=$(grep -m 1 -oP "^CONFIG_TARGET_${WRT_TARGET}_\K[^=_]+(?=\=y)" "./Config/$WRT_CONFIG.txt")
-          WRT_PPE_QOS_ONLY=false
+          WRT_AX_PPE=false
           if [[ "$WRT_SOURCE" == VIKINGYFY/immortalwrt && "$WRT_BRANCH" == owrt &&
                 "$WRT_TARGET" == qualcommax && "$WRT_SUBTARGET" =~ ^(ipq60xx|ipq807x)$ ]]; then
-            WRT_PPE_QOS_ONLY=true
+            WRT_AX_PPE=true
           fi
           WRT_CACHE_SOURCE=${WRT_SOURCE//\//-}
           WRT_CACHE_BRANCH=${WRT_BRANCH//\//-}
@@ -151,7 +151,7 @@ jobs:
             echo "WRT_CACHE_PREFIX=$WRT_CACHE_PREFIX"
             echo "WRT_CACHE_TARGET=$WRT_CACHE_TARGET"
             echo "WRT_SUBTARGET=$WRT_SUBTARGET"
-            echo "WRT_PPE_QOS_ONLY=$WRT_PPE_QOS_ONLY"
+            echo "WRT_AX_PPE=$WRT_AX_PPE"
             echo "WRT_TARGET=$WRT_TARGET"
             echo "WRT_WIFI=$WRT_WIFI"
             echo "WRT_KVER=none"
@@ -217,6 +217,10 @@ jobs:
           # Xray 将由 PassWall 官方依赖仓库提供。
           rm -rf feeds/packages/net/xray-core
 
+          # Replace the feed recipe, retaining the normal package name used by LuCI.
+          test -f feeds/packages/net/sqm-scripts/Makefile
+          rm -r feeds/packages/net/sqm-scripts
+          cp -R "$GITHUB_WORKSPACE/Packages/sqm-scripts" feeds/packages/net/sqm-scripts
           ./scripts/feeds install -a
 
       - name: Custom Packages
@@ -267,6 +271,7 @@ jobs:
           python3 "$GITHUB_WORKSPACE/Scripts/Configure-Passwall2.py"
           make defconfig -j$(nproc)
           python3 "$GITHUB_WORKSPACE/Scripts/Configure-Passwall2.py" --verify
+          bash "$GITHUB_WORKSPACE/.github/scripts/check-sqm.sh" config
           make clean -j$(nproc)
 
       - name: Apply AP8220 1G NAND patch
@@ -279,9 +284,7 @@ jobs:
             echo "ERROR: ap8220-1g-nand requires a resolved config that builds only the AP8220"
             exit 1
           fi
-          PATCH_FILE="$GITHUB_WORKSPACE/Patches/100-ap8220-1g-nand.patch"
-          git apply --check "$PATCH_FILE"
-          git apply "$PATCH_FILE"
+          bash "$GITHUB_WORKSPACE/.github/scripts/apply-ap8220-1g.sh"
 
       - name: Prepare Rust Toolchain
         if: ${{ !inputs.WRT_TEST }}
@@ -369,17 +372,14 @@ jobs:
               done
             fi
 
+            bash "$GITHUB_WORKSPACE/.github/scripts/check-sqm.sh" rootfs
             mapfile -d '' MANIFESTS < <(find ./bin/targets/ -type f -name '*.manifest' -print0)
             [ "${#MANIFESTS[@]}" -gt 0 ] || { echo "ERROR: no firmware manifest produced"; exit 1; }
-            REQUIRED_PACKAGES=(luci-app-passwall2 xray-core v2ray-geoip v2ray-geosite)
-            if [[ "$WRT_PPE_QOS_ONLY" == true ]]; then
-              REQUIRED_PACKAGES+=(qca-ppe-qos luci-app-qca-ppe-qos)
+            REQUIRED_PACKAGES=(luci-app-passwall2 xray-core v2ray-geoip v2ray-geosite luci-app-sqm sqm-scripts devlink)
+            if [[ "$WRT_AX_PPE" == true ]]; then
+              REQUIRED_PACKAGES+=(qca-ppe-qos luci-app-qca-ppe-qos dcb)
             fi
             for MANIFEST in "${MANIFESTS[@]}"; do
-              if [[ "$WRT_PPE_QOS_ONLY" == true ]] && grep -E '^(luci-app-sqm|luci-i18n-sqm-[^ ]+|sqm-scripts(-[^ ]+)?) - ' "$MANIFEST"; then
-                echo "ERROR: unexpected SQM package in $MANIFEST"
-                exit 1
-              fi
               for PACKAGE in "${REQUIRED_PACKAGES[@]}"; do
                 grep -q "^$PACKAGE - " "$MANIFEST" || { echo "ERROR: $PACKAGE missing from $MANIFEST"; exit 1; }
               done
