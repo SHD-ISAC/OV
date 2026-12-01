@@ -80,7 +80,9 @@ UPDATE_LOYALSOLDIER_GEODATA() {
 	local GEODATA_MK="./feeds/packages/net/v2ray-geodata/Makefile"
 	local RELEASE_API="https://api.github.com/repos/Loyalsoldier/v2ray-rules-dat/releases/latest"
 	local RELEASE_BASE="https://github.com/Loyalsoldier/v2ray-rules-dat/releases"
-	local RELEASE_TAG="" RELEASE_URL RELEASE_DOWNLOAD GEOIP_HASH GEOSITE_HASH
+	local RELEASE_JSON RELEASE_TAG="" RELEASE_URL RELEASE_DOWNLOAD ASSET DIGEST HASH
+	local -A HASHES=()
+	local API_HEADERS=(-H "Accept: application/vnd.github+json")
 	local CURL_OPTS=(-fsS --retry 2 --connect-timeout 10 --max-time 30)
 
 	[ -f "$GEODATA_MK" ] || {
@@ -88,13 +90,15 @@ UPDATE_LOYALSOLDIER_GEODATA() {
 		return 1
 	}
 
-	# GitHub Actions 的令牌仅用于 API；403 或未设置令牌时读取公开发布页跳转。
-	if [ -n "${GITHUB_TOKEN:-}" ]; then
-		RELEASE_TAG="$(curl "${CURL_OPTS[@]}" \
-			-H "Authorization: Bearer $GITHUB_TOKEN" "$RELEASE_API" |
-			jq -er '.tag_name | strings | select(length > 0)')" || RELEASE_TAG=""
+	# 同一份 Release 元数据确定 tag 和两个实际数据文件的 SHA-256。
+	# 令牌只发往 API；公开请求也可使用，失败时回退到发布页。
+	if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+		API_HEADERS+=(-H "Authorization: Bearer $GITHUB_TOKEN")
 	fi
+	RELEASE_JSON=$(curl "${CURL_OPTS[@]}" "${API_HEADERS[@]}" "$RELEASE_API") || RELEASE_JSON='{}'
+	RELEASE_TAG=$(jq -er '.tag_name | strings | select(length > 0)' <<< "$RELEASE_JSON") || RELEASE_TAG=""
 	if [ -z "$RELEASE_TAG" ]; then
+		RELEASE_JSON='{}'
 		echo "Resolving Loyalsoldier tag from the public release page"
 		RELEASE_URL="$(curl "${CURL_OPTS[@]}" -IL -o /dev/null \
 			-w '%{url_effective}' "$RELEASE_BASE/latest")" || {
@@ -120,15 +124,27 @@ UPDATE_LOYALSOLDIER_GEODATA() {
 		return 1
 	}
 
-	GEOIP_HASH="$(curl "${CURL_OPTS[@]}" -L "$RELEASE_DOWNLOAD/geoip.dat.sha256sum" |
-		awk 'NR == 1 && length($1) == 64 && $1 ~ /^[0-9a-fA-F]+$/ { print tolower($1) }')"
-	GEOSITE_HASH="$(curl "${CURL_OPTS[@]}" -L "$RELEASE_DOWNLOAD/geosite.dat.sha256sum" |
-		awk 'NR == 1 && length($1) == 64 && $1 ~ /^[0-9a-fA-F]+$/ { print tolower($1) }')"
-
-	[ "${#GEOIP_HASH}" -eq 64 ] && [ "${#GEOSITE_HASH}" -eq 64 ] || {
-		echo "ERROR: failed to obtain valid Loyalsoldier SHA-256 checksums"
-		return 1
-	}
+	for ASSET in geoip.dat geosite.dat; do
+		DIGEST=$(jq -r --arg name "$ASSET" \
+			'first(.assets[]? | select(.name == $name and .state == "uploaded") | .digest) // ""' <<< "$RELEASE_JSON") || return 1
+		case "$DIGEST" in
+			sha256:*) HASH=${DIGEST#sha256:} ;;
+			"")
+				# Older releases may lack an API digest. Retry nonstandard HTTP
+				# errors (e.g. 618) too, but never accept data without a hash.
+				echo "Fetching $ASSET.sha256sum for $RELEASE_TAG" >&2
+				HASH=$(curl "${CURL_OPTS[@]}" --retry-all-errors --retry-max-time 60 -L \
+					"$RELEASE_DOWNLOAD/$ASSET.sha256sum" | awk 'NR == 1 { print $1 }') || return 1
+				;;
+			*) HASH="" ;;
+		esac
+		[[ "$HASH" =~ ^[0-9A-Fa-f]{64}$ ]] || {
+			echo "ERROR: invalid SHA-256 for $ASSET in Loyalsoldier release $RELEASE_TAG" >&2
+			return 1
+		}
+		HASHES[$ASSET]=${HASH,,}
+	done
+	local GEOIP_HASH=${HASHES[geoip.dat]} GEOSITE_HASH=${HASHES[geosite.dat]}
 
 	sed -i -E \
 		-e "s|^GEOIP_VER:=.*|GEOIP_VER:=$DATA_VERSION|" \
@@ -165,18 +181,16 @@ UPDATE_LOYALSOLDIER_GEODATA
 #UPDATE_PACKAGE "athena-led" "unraveloop/JDC-AX6600-Athena-LED-Controller" "main"
 #UPDATE_PACKAGE "ddns-go" "sirpdboy/luci-app-ddns-go" "main"
 #UPDATE_PACKAGE "diskman" "lisaac/luci-app-diskman" "master"
-#UPDATE_PACKAGE "diskmanager" "4IceG/luci-app-mini-diskmanager" "main"
 #UPDATE_PACKAGE "easytier" "EasyTier/luci-app-easytier" "main"
 #UPDATE_PACKAGE "mosdns" "sbwml/luci-app-mosdns" "v5" "" "v2dat"
 #UPDATE_PACKAGE "netspeedtest" "sirpdboy/netspeedtest" "main" "" "homebox ookla-speedtest"
 #UPDATE_PACKAGE "netwizard" "sirpdboy/luci-app-netwizard" "main"
 #UPDATE_PACKAGE "openlist2" "sbwml/luci-app-openlist2" "main"
-#UPDATE_PACKAGE "partexp" "sirpdboy/luci-app-partexp" "main"
 #UPDATE_PACKAGE "qbittorrent" "sbwml/luci-app-qbittorrent" "master" "" "qt6base qt6tools rblibtorrent"
 #UPDATE_PACKAGE "qmodem" "FUjr/QModem" "main"
 #UPDATE_PACKAGE "quickfile" "sbwml/luci-app-quickfile" "main"
 #UPDATE_PACKAGE "timecontrol" "sirpdboy/luci-app-timecontrol" "main"
-#UPDATE_PACKAGE "viking" "VIKINGYFY/packages" "main" "" "luci-app-timewol luci-app-wolplus"
+#UPDATE_PACKAGE "viking" "VIKINGYFY/packages" "main" "" "diskmanager luci-app-timewol luci-app-wolplus"
 
 # 上游新增组件（本分支保持默认不启用）
 #UPDATE_PACKAGE "natmapt" "muink/openwrt-natmapt" "master"
