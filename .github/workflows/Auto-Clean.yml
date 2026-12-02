@@ -4,9 +4,9 @@
 name: Auto-Clean
 
 on:
-  #自动清理：每天早上5点
+  # 北京时间每天 21:13 清理旧发布和运行记录。
   schedule:
-    - cron: 21 21 * * *
+    - cron: 13 13 * * *
   #手动清理
   workflow_dispatch:
 

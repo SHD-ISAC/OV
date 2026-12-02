@@ -3,10 +3,9 @@
 name: QCA-OWRT
 
 on:
-  workflow_run:
-    workflows: ["Auto-Clean"]
-    types: [completed]
-    branches: [main]
+  # 北京时间每天 05:21，从默认分支直接启动日编。
+  schedule:
+    - cron: 21 21 * * *
   workflow_dispatch:
     inputs:
       PACKAGE:
