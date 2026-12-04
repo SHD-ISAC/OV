@@ -1,11 +1,19 @@
 # SPDX-License-Identifier: MIT
 
 name: QCA-OWRT
+run-name: ${{ github.event_name == 'push' && 'QCA-OWRT · 校验日编配置' || github.event_name == 'schedule' && format('QCA-OWRT · 定时 {0} UTC', github.event.schedule) || 'QCA-OWRT · 手动构建' }}
 
 on:
-  # 北京时间每天 05:21，从默认分支直接启动日编。
+  # 北京时间 05:21 日编，10:47 再检查缺少的固件。
   schedule:
-    - cron: 21 21 * * *
+    - cron: '21 21 * * *'
+    - cron: '47 2 * * *'
+  # 规则变动只校验当天的构建计划，不编译。
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/QCA-OWRT.yml'
+      - '.github/scripts/owrt-daily-matrix.py'
   workflow_dispatch:
     inputs:
       PACKAGE:
@@ -22,20 +30,39 @@ permissions:
   actions: write
   contents: write
 
+# Wait for an earlier build to publish before checking Releases again.
+concurrency:
+  group: qca-owrt-${{ github.ref }}-${{ github.event_name == 'push' && 'check' || 'build' }}
+  queue: max
+
 jobs:
+  plan:
+    name: 检查当天的固件发布
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+      build: ${{ steps.select.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select firmware targets
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/owrt-daily-matrix.py
+
   config:
+    needs: plan
+    if: github.event_name != 'push' && needs.plan.outputs.build == 'true'
     name: ${{matrix.CONFIG}} (${{matrix.VARIANT}})
     strategy:
       fail-fast: false
       max-parallel: 2
-      matrix:
-        include:
-          - CONFIG: IPQ807X-WIFI-YES
-            VARIANT: standard
-          - CONFIG: IPQ60XX-WIFI-YES
-            VARIANT: standard
-          - CONFIG: IPQ807X-WIFI-YES
-            VARIANT: ap8220-1g-nand
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     uses: ./.github/workflows/WRT-CORE.yml
     with:
       WRT_CONFIG: ${{matrix.CONFIG}}

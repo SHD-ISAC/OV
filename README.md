@@ -40,7 +40,9 @@ https://drive.wrt.moe/uboot/mediatek
 
 # 固件简要说明
 
-OV 的默认分支是 `main`。`QCA-OWRT` 计划每天北京时间 05:21 直接编译日常固件，实际开始时间取决于 GitHub 的队列。旧发布和运行记录由 `Auto-Clean` 每天 21:13 独立清理。
+OV 的默认分支是 `main`。`QCA-OWRT` 计划每天北京时间 **05:21** 启动日编，**10:47** 再检查一次；GitHub 的定时触发可能延迟或漏掉。每次定时检查只编译当天尚未完整发布的机型。手动发布的完整固件也算，只有配置文件的 Release 不算。三款齐全时，运行摘要会说明已跳过编译。
+
+**Run workflow** 仍可主动重编全部三款。修改日编工作流或机型选择脚本只会校验计划。`Auto-Clean` 另行计划在北京时间 21:13 清理旧发布和运行记录。
 
 - [QCA-OWRT](https://github.com/SHD-ISAC/OV/actions/workflows/QCA-OWRT.yml) 使用固件源码的 `owrt` 分支，日编 AP8220 标准版、360 V6 和改装 AP8220 1G NAND 专版。三款均保留 PPE Hardware QoS，并内置普通 LuCI SQM。
 - [QCA-ALL](https://github.com/SHD-ISAC/OV/actions/workflows/QCA-ALL.yml) 仅供手动构建旧源码 `main` 的回退固件，保留原有 SQM 配置。在 **Run workflow** 选择 OV 的 `main` 分支可编译标准 AP8220 和 360 V6；改装 AP8220 选 OV 的 `1` 分支。生成固件时不要勾选「仅输出配置文件」。
